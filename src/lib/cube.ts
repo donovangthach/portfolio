@@ -160,30 +160,54 @@ export function randomMoves(count: number, random: Random, deepest = 1) {
   return moves.join(" ");
 }
 
-const sideTurns = ["R", "L", "F", "B"];
 const topTurns = ["U", "U'", "U2"];
 
-const lastLayerAlgs = [
-  "R U R' U R U2 R'",
+const insertAlgs = [
+  "R U R'",
+  "U R U' R'",
+  "F' U' F",
+  "U' F' U F",
+  "R U2 R' U' R U R'",
+  "U R U2 R' U R U' R'",
+];
+
+const nextSlot: Record<string, string> = { R: "B", F: "R", L: "F", B:"L" };
+
+function forSlot(moves: string, slot: number) {
+  let result = moves;
+  for (let i = 0; i < slot; i++) {
+    result = result.replace(/[RFLB]/g, (letter) => nextSlot[letter]);
+  }
+  return result;
+}
+
+const edgeFlips = [
   "F R U R' U' F'",
+  "F U R U' R' F'",
+];
+
+const cornerTwists = [
+  "R U R' U R U2 R'",
+  "R U2 R' U' R U' R'",
 ];
 
 const swapAlgs = [
   "R U R' U' R' F R2 U' R' U' R U R' F'",
   "R U' R U R U R U' R' U' R2",
   "R U R' F' R U R' U' R' F R2 U' R' U'",
+  "R2 U R U R' U' R' U' R' U R'",
 ];
 
 function topMixed(cube: Cube) {
   const last = cube.size - 1;
   const top = readFaces(cube).find(({ name }) => name === "top")!.stickers;
-  const noWhite = ([row, col]: number[]) => top[row * cube.size + col] !== colors.top;
-  const corners = [[0, 0], [0, last], [last, 0], [last, last]].filter(noWhite).length;
-  const edges = [[0, 1], [last, 1], [1, 0], [1, last]].filter(noWhite).length;
+  const notWhite = ([row, col]: number[]) => top[row * cube.size + col] !== colors.top;
+  const corners = [[0, 0], [0, last], [last, 0], [last, last]].filter(notWhite).length;
+  const edges = [[0, 1], [last, 1], [1, 0], [1, last]].filter(notWhite).length;
   return corners >= 2 && edges >= 2;
 }
 
-function topRowsSolved(cube: Cube) {
+function topRowSolved(cube: Cube) {
   return readFaces(cube).every(({ name, stickers }) => {
     if (name === "bottom") return true;
     const row = name === "top" ? stickers : stickers.slice(0, cube.size);
@@ -191,29 +215,91 @@ function topRowsSolved(cube: Cube) {
   });
 }
 
-export function buildCube(size: number, stage: Stage, random: Random) {
-  const cube = solvedCube(size);
+function bottomCross(cube: Cube) {
+  const last = cube.size - 1;
+  const bottom = readFaces(cube).find(({ name }) => name === "bottom")!.stickers;
+  return bottom.every((color, i) => {
+    const row = Math.floor(i / cube.size);
+    const col = i % cube.size;
+    const corner = (row === 0 || row === last) && (col === 0 || col === last);
+    return color === colors.bottom || (corner && cube.size > 2);
+  });
+}
 
+export function invert(moves: string) {
+  return moves
+    .split(" ")
+    .filter(Boolean)
+    .reverse()
+    .map((move) => (move.endsWith("2") ? move: move.endsWith("'") ? move.slice(0, -1) : `${move}'`))
+    .join(" ");
+}
+
+export type Step = { name: string, moves: string };
+export type Plan = { size: number, start: string, steps: Step[] };
+
+function solveSteps(size: number, random: Random): Step[] {
+  const order = [0, 1, 2, 3].sort(() => random() - 0.5);
+  const f2l = order.map((slot) => `${pick(topTurns, random)} ${forSlot(pick(insertAlgs, random), slot)}`);
+  const oll = [pick(topTurns, random), pick(edgeFlips, random), pick(topTurns, random), pick(cornerTwists, random)];
+  const pll = [pick(swapAlgs, random), pick(topTurns, random)];
+
+  if (size === 2) {
+    return [
+      { name: "First layer", moves: invert(randomMoves(8, random)) },
+      { name: "OLL", moves: oll.slice(2).join(" ") },
+      { name: "PLL", moves: `${pick([swapAlgs[0], swapAlgs[2]], random)} ${pick(topTurns, random)}` },
+    ];
+  }
+  return [
+    { name: "Cross", moves: invert(randomMoves(8, random)) },
+    { name: "F2L", moves: f2l.join(" ") },
+    { name: "OLL", moves: oll.join(" ") },
+    { name: "PLL", moves: pll.join(" ") },
+  ];
+}
+
+const lastStep: Record<Stage, string> = { planned: "", cross: "Cross", f2l: "F2L", oll: "OLL", done: "PLL" };
+
+export function planSolve(size: number, stage: Stage, random: Random): Plan {
+  const deepest = Math.floor(size / 2);
   if (stage === "planned") {
-    turn(cube, randomMoves(size * 15, random, Math.floor(size / 2)));
-  } else if (stage === "cross" && size > 2) {
-    for (let i = 0; i < 20; i++) {
-      const side = pick(sideTurns, random);
-      turn(cube, `${side} ${pick(topTurns, random)} ${side}'`);
-    }
-  } else if (stage === "cross" || stage === "f2l") {
-    while (!topMixed(cube)) {
-      for (let i = 0; i < 6; i++) {
-        turn(cube, `${pick(topTurns, random)} ${pick([...lastLayerAlgs, ...swapAlgs], random)}`);
-      }
-    }
-  } else if (stage === "oll") {
-    while (topRowsSolved(cube)) {
-      for (let i = 0; i < 3; i++) {
-        turn(cube, `${pick(topTurns, random)} ${pick(swapAlgs, random)}`);
-      }
-    }
+    const moves = randomMoves(10, random, deepest);
+    return { size, start : `${randomMoves(size * 15, random, deepest)} ${invert(moves)}`, steps: [{ name: "Scrambling", moves }] };
   }
 
+  const last = size === 2 && (stage === "cross" || stage === "f2l") ? "First layer" : lastStep[stage];
+  while (true) {
+    const steps = solveSteps(size, random);
+    const count = steps.findIndex((step) => step.name === last) + 1;
+    const played = steps.slice(0, count);
+    const unplayed = steps.slice(count);
+
+    const end = unplayed.reverse().map((step) => invert(step.moves)).join(" ");
+    const check = solvedCube(size);
+    turn(check, end);
+    if (stage === "f2l" && !topMixed(check)) continue;
+    if (stage === "oll" && topRowSolved(check)) continue;
+
+    const undo = [...played].reverse().map((step) => invert(step.moves)).join(" ");
+    const plan = { size, start: `${end} ${undo}`, steps: played };
+    if (bottomCross(startOf(plan))) continue;
+    return plan;
+  }
+}
+
+export function startOf(plan: Plan) {
+  const cube = solvedCube(plan.size);
+  turn(cube, plan.start);
   return cube;
+}
+
+export function endOf(plan: Plan) {
+  const cube = startOf(plan);
+  for (const step of plan.steps) turn(cube, step.moves);
+  return cube;
+}
+
+export function buildCube(size: number, stage: Stage, random: Random) {
+  return endOf(planSolve(size, stage, random));
 }

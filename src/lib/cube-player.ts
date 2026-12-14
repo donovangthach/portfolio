@@ -1,4 +1,5 @@
-import { place, readMove, turn, type Cube } from "./cube";
+import { makeRandom, place, planSolve, readMove, turn, type Cube, type Plan } from "./cube";
+import type { Stage } from "./stages";
 
 const rotations = ["rotateX", "rotateY", "rotateZ"];
 const directions = [-1, 1, -1];
@@ -57,4 +58,56 @@ export async function animateTurn(tiles: HTMLElement[], cube: Cube, move: string
   animations.forEach((animation) => animation.cancel());
   [...still, ...turning].forEach((cap) => cap.remove());
   box.classList.remove("turning");
+}
+
+function visitSeed() {
+  try {
+    const saved = sessionStorage.getItem("cube-visit");
+    if (saved) return saved;
+    const fresh = String(Math.random());
+    sessionStorage.setItem("cube-visit", fresh);
+    return fresh;
+  } catch {
+    return String(Math.random());
+  }
+}
+
+const visit = visitSeed();
+
+export function planFor(scene: HTMLElement) {
+  const size = Number(scene.dataset.size);
+  const stage = scene.dataset.stage as Stage;
+  return planSolve(size, stage, makeRandom(scene.dataset.seed + visit));
+}
+
+export const stillMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+export type View = { tiles: HTMLElement[]; cube: Cube };
+export type Control = { paused: boolean; stopped: boolean; wake?: () => void };
+
+const seconds: Record<string, number> = {
+  Scrambling: 1.5,
+  Cross: 1.6,
+  "First layer": 1.6,
+  F2L: 4,
+  OLL: 1.6,
+  PLL: 1.8,
+};
+
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+export async function play(views: View[], plan: Plan, control: Control, pace = 1, onStep?: (name: string) => void) {
+  for (const step of plan.steps) {
+    onStep?.(step.name);
+    const moves = step.moves.split(" ").filter(Boolean);
+    const ms = Math.min(250, Math.max(50, (seconds[step.name] * 1000 * pace) / moves.length));
+    for (const move of moves) {
+      while (control.paused && !control.stopped) {
+        await new Promise<void>((wake) => (control.wake = wake));
+      }
+      if (control.stopped) return;
+      await Promise.all(views.map((view) => animateTurn(view.tiles, view.cube, move, ms)));
+    }
+    await wait(300 * pace);
+  }
 }
