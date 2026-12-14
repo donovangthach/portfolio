@@ -9,9 +9,10 @@ interface Props {
   seed?: string;
   view?: "above" | "below";
   moves?: string;
+  play?: "hover";
 }
 
-const { size, px = 28, stage = "done", seed = "cube", view = "above", moves = "" } = Astro.props;
+const { size, px = 28, stage = "done", seed = "cube", view = "above", moves = "", play } = Astro.props;
 
 const cube = buildCube(size, stage, makeRandom(seed));
 turn(cube, moves);
@@ -185,29 +186,43 @@ const tiles = cube.stickers.map((sticker) => ({ color: sticker.color, ...place(s
 </style>
 
 <script>
-  import { buildCube, makeRandom } from "../lib/cube";
-  import { show, tilesOf, } from "../lib/cube-player";
-  import type { Stage } from "../lib/stages";
-
-  function visitSeed() {
-    try {
-      const saved = sessionStorage.getItem("cube-visit");
-      if (saved) return saved;
-      const fresh = String(Math.random());
-      sessionStorage.setItem("cube-visit", fresh);
-      return fresh;
-    } catch {
-      return String(Math.random());
-    }
-  }
-
-  const visit = visitSeed();
+  import { endOf, startOf } from "../lib/cube";
+  import { planFor, play, show, stillMotion, tilesOf, type Control } from "../lib/cube-player";
 
   for (const scene of document.querySelectorAll<HTMLElement>(".scene[data-stage]")) {
-    const size = Number(scene.dataset.size);
-    const stage = scene.dataset.stage as Stage;
-    const cube = buildCube(size, stage, makeRandom(scene.dataset.seed + visit));
-    show(tilesOf(scene), cube);
+    if (scene.closest("[data-solve]")) continue;
+    const plan = planFor(scene);
+    const tiles = tilesOf(scene);
+    show(tiles, endOf(plan));
     scene.dataset.ready = "";
+
+    const card = scene.closest(".group");
+    if (scene.dataset.play !== "hover" || !card) continue;
+
+    let control: Control | undefined;
+    let running = Promise.resolve();
+
+    const start = () => {
+      if (control || stillMotion.matches) return;
+      const current: Control = { paused: false, stopped: false };
+      control = current;
+      running = running.then(async () => {
+        const cube = startOf(plan);
+        show(tiles, cube);
+        await play([{ tiles, cube }], plan, current, 0.5);
+        if (current.stopped) show(tiles, endOf(plan));
+        if (control === current) control = undefined;
+      });
+    };
+
+    const stop = () => {
+      if (control) control.stopped = true;
+      control = undefined;
+    };
+
+    card.addEventListener("mouseenter", start);
+    card.addEventListener("focusin", start);
+    card.addEventListener("mouseleave", stop);
+    card.addEventListener("focusout", stop);
   }
 </script>

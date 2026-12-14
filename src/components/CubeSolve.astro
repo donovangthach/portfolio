@@ -1,0 +1,79 @@
+---
+import ScopeCube from "./ScopeCube.astro";
+import type { Stage } from "../lib/stages";
+
+interface Props {
+  size: number;
+  stage?: Stage;
+  seed: string;
+}
+
+const { size, stage, seed } = Astro.props;
+---
+
+<div class="mt-4 flex flex-wrap items-center gap-3 text-sm text-starlight/60" data-solve>
+  <ScopeCube size={size} px={48} stage={stage} seed={seed} />
+  <ScopeCube size={size} px={48} stage={stage} seed={seed} view="below" />
+  <div>
+    <slot />
+    <p class="mt-1 flex min-h-5 items-center gap-3 text-xs">
+      <span data-caption class="font-mono uppercase empty:hidden tracking-wider text-nebula" aria-hidden="true"></span>
+      <button data-toggle hidden class="text-comet hover:underline"></button>
+    </p>
+  </div>
+</div>
+
+<script>
+  import { endOf, startOf } from "../lib/cube";
+  import { planFor, play, show, stillMotion, tilesOf, type Control } from "../lib/cube-player";
+
+  for (const box of document.querySelectorAll<HTMLElement>("[data-solve]")) {
+    const scenes = [...box.querySelectorAll<HTMLElement>(".scene")];
+    const caption = box.querySelector<HTMLElement>("[data-caption]")!;
+    const button = box.querySelector<HTMLButtonElement>("[data-toggle]")!;
+    const plan = planFor(scenes[0]);
+    const views = scenes.map((scene) => ({ tiles: tilesOf(scene), cube: endOf(plan) }));
+    let control: Control | undefined;
+
+    const showAll = (pick: typeof startOf) => {
+      for (const view of views) {
+        view.cube = pick(plan);
+        show(view.tiles, view.cube);
+      }
+    };
+
+    const label = (text: string) => {
+      button.textContent = text;
+      button.ariaLabel = `${text} the cube animation`;
+    };
+
+    async function run() {
+      showAll(startOf);
+      const current: Control = { paused: false, stopped: false };
+      control = current;
+      label("Pause");
+      await play(views, plan, current, 1, (name) => (caption.textContent = name));
+      if (control !== current) return;
+      control = undefined;
+      caption.textContent = "";
+      label("Replay");
+    }
+
+    button.addEventListener("click", () => {
+      if (!control) return void run();
+      control.paused = !control.paused;
+      if (!control.paused) control.wake?.();
+      label(control.paused ? "Play" : "Pause");
+    });
+
+    if (stillMotion.matches) {
+      showAll(endOf);
+      label("Watch the solve");
+    } else {
+      showAll(startOf);
+      setTimeout(run, 600);
+    }
+    scenes.forEach((scene) => (scene.dataset.ready = ""));
+    button.hidden = false;
+  }
+</script>
